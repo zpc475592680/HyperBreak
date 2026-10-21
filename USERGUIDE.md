@@ -216,17 +216,44 @@ B 结论：4/4 项通过（本应用已获 root 授权）
 
 ## 7. 换系统 / 换内核
 
-内置方案只对 `g284297031c53` 这一版内核有效。换系统后：
+内置方案已覆盖 **OS4.0.6.0 ～ OS4.0.25.0（18P / 18PM）** 和 **OS4.0.27.0**，启动时按 `uname -r` 精确匹配、自动选中。其他版本换系统后：
 
-1. 把 `boot.img` 传到手机
-2. 点 **「解析 boot.img 自定义方案」**，选择文件
-3. 程序会现场解码 kernel、解 kallsyms、重打 vermagic，生成方案
+1. 把 `boot.img` 传到手机（**只选 `boot.img`**，不要选 `init_boot.img` / `vendor_boot.img`）
+2. 点 **「选择方案」**，在弹窗底部点 **「导入方案」**，选择文件
+3. 程序会现场解码 kernel、解 kallsyms、**按镜像内嵌 BTF 校准结构体偏移**、重打 vermagic，生成方案
 4. 生成后首页「方案」会变成你的自定义方案
+
+> 动态适配：KASLR slide、符号地址、结构体偏移（cred/task_struct/k_itimer 等）、
+> vermagic 全部来自**你选的这份 boot.img**，不是写死的。日志里会显示
+> `BTF: 已按本镜像校准 ...`；若显示"镜像里没有 BTF"，说明该内核没开
+> `CONFIG_DEBUG_INFO_BTF`，结构体偏移会退回 6.18 的实测值，跨内核使用有风险。
+>
+> 但有一道硬闸门：当前漏洞二进制是按 6.18.21 编译的，`k_itimer` 几何
+> （`it=0xe0 / stride=0x180`）写死在二进制里。若导入的内核几何不同
+> （例如 6.6 是 `0x78/0x108`），App 会明确拒绝——数据能解，但要真正越狱
+> 还需要按目标内核重新编译漏洞二进制。
 
 `boot.img` 从哪来：
 
-- 官方完整卡刷包（`boot.img` 或 `init_boot.img`，视机型而定）
-- 或者直接从已 root 的同一版本设备里 `dd` 出来
+- 官方完整卡刷包 zip 里的 `boot.img`（先解压再选）
+- 或者直接从已 root 的同一版本设备里导出：
+  `adb shell su -c "dd if=/dev/block/by-name/boot of=/sdcard/boot.img"`
+
+> 注意：Android 13+ 把分区拆成 `boot`（**内核**）和 `init_boot`（ramdisk）。
+> 只有 `boot.img` 含内核；`init_boot.img` 不含，选了会被明确拒绝。
+> `vendor_boot.img`、`payload.bin`、`boot.img.gz/lz4` 也不能直接用。
+
+导入失败时的对照：
+
+| 日志提示 | 处理 |
+|---|---|
+| `这是 init_boot.img ... 不含内核` | 换同一固件包里的 `boot.img` |
+| `这是 zip 压缩包 / payload.bin / gzip / LZ4` | 先解压或先从 payload 提取出 `boot.img` |
+| `boot.img 不完整（被截断）` | 重新导出/下载，确认文件完整（本机约 96 MB） |
+| `在 boot.img 里找不到 ARM64 Image` | 多半选错分区或内核被压缩，换官方 `boot.img` |
+| `内核不匹配` | 必须用**与本机系统版本完全相同**的 `boot.img` |
+| `该内核暂不支持（漏洞二进制不匹配）` | 该内核的 `k_itimer` 几何与当前漏洞二进制不一致（数据能解，但 exploit 需按目标内核重编）；目前只支持 6.18.21 这一族 |
+| `该内核没有 BTF，暂不支持` | 内核未开 `CONFIG_DEBUG_INFO_BTF`，无法校准结构体偏移；需要支持请提 Issue |
 
 > 方案绑定 `kernel_release`。**内核字符串变一个字都不行**，必须重新生成。
 
